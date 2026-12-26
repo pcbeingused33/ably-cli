@@ -6,6 +6,7 @@ import "./App.css";
 import { CliDrawer } from "./components/CliDrawer";
 import { AuthSettings } from "./components/AuthSettings";
 import { AuthScreen } from "./components/AuthScreen";
+import { isProductionEnvironment, resolveWebSocketUrl } from "./lib/websocket-url";
 
 // Extend Window interface for CLI-specific properties
 interface CliWindow extends Window {
@@ -14,19 +15,19 @@ interface CliWindow extends Window {
   _sessionId?: string;
 }
 
-// Default WebSocket URL - use public endpoint for production, localhost for development
-const DEFAULT_PRODUCTION_WEBSOCKET_URL = "wss://web-cli-terminal.ably.com";
-const DEFAULT_DEVELOPMENT_WEBSOCKET_URL = "wss://web-cli-terminal.ably-dev.com";
-
-// Get WebSocket URL from query parameters only
+// Get WebSocket URL from query parameters (dev/test only) or default
 const getWebSocketUrl = () => {
-  const urlParams = new URLSearchParams(window.location.search);
-  const serverParam = urlParams.get("serverUrl");
-  if (serverParam) {
-    console.log(`[App.tsx] Found serverUrl param: ${serverParam}`);
-    return serverParam;
-  }
-  return isRunningCIMode() ? DEFAULT_DEVELOPMENT_WEBSOCKET_URL : DEFAULT_PRODUCTION_WEBSOCKET_URL;
+  return resolveWebSocketUrl({
+    search: window.location.search,
+    hostname: window.location.hostname,
+    isProd: import.meta.env.PROD,
+    isCIMode: isRunningCIMode(),
+    onStripServerUrl: () => {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("serverUrl");
+      window.history.replaceState(null, "", cleanUrl.toString());
+    },
+  });
 };
 
 const isRunningCIMode = (): boolean => {
@@ -70,9 +71,10 @@ const getInitialCredentials = () => {
 
   if (qsSignedConfig && qsSignature) {
     // Security check: only allow query param auth in development/test environments
-    const isProduction = import.meta.env.PROD &&
-                        !window.location.hostname.includes('localhost') &&
-                        !window.location.hostname.includes('127.0.0.1');
+    const isProduction = isProductionEnvironment(
+      import.meta.env.PROD,
+      window.location.hostname,
+    );
 
     if (isProduction) {
       console.error('[App] Security Warning: Signed credentials in query parameters are not allowed in production.');
